@@ -3,6 +3,17 @@
 Status: ENTWURF zur Durchsicht. Eigene Paraphrasen, keine Textkopie. Die PDFs selbst
 werden nicht ins Repo uebernommen (Lizenz nicht geklaert).
 
+Herkunft: Netzwerk Leichte Sprache e.V., Seite "Regeln"
+<https://www.netzwerk-leichte-sprache.de/ls/das-netzwerk-und-die-leichte-sprache/regeln>
+(abgerufen 2026-11-09). Die Seite enthaelt die Regeln nicht selbst, sondern verlinkt die
+drei PDFs unten (`/fileadmin/content/documents/regeln/<Dateiname>`). Sie nennt weder
+Auflage noch Datum noch Lizenz- oder Nutzungsbedingungen (auch das Impressum nicht).
+Verifiziert: das heruntergeladene `Regelwerk_NLS_web.pdf` ist byte-identisch zur lokal
+gelesenen Kopie (6660959 Bytes, gleicher SHA-256). Die beiden anderen PDFs wurden nicht
+erneut geladen; Dateinamen und Groessen (78 kB, 516 kB) passen zu den Seiten-Links.
+Zusaetzlich nennt die Seite zur Pruefung: 2 oder mehr Menschen mit Lernschwierigkeiten
+pruefen alle Texte (ergaenzt P1).
+
 Quellen (gelesen):
 - **NLS-Regelwerk**: "Die Regeln fuer Leichte Sprache", Netzwerk Leichte Sprache e.V.,
   Neuauflage 2022 (Datei `Regelwerk_NLS_web.pdf`, 72 S.; PDF-Erstellungsdatum 2025 ist
@@ -69,7 +80,7 @@ Geltung: **EP** = Endpoint-Ausgabe (`simplifiedText`), **UI** = Plugin-Darstellu
 | G11 | S.56 | Hervorheben mit fett/Aufzaehlung, nicht GROSSBUCHSTABEN/kursiv | B | EP/UI | Regex Versalien-Woerter, `*...*` |
 | G1-G4 | S.48-51 | Einfache Schrift, Groesse >= 14, Zeilenabstand 1,5, linksbuendig | A | UI | statische Pruefung der Plugin-View/CSS |
 | G6-G8, G10, G12-G17 | S.52-62 | Papier, Bilder, Seitenumbruch, Adressen | -- | -- | ausserhalb |
-| P1 | S.64 | Text immer von Pruefern (Menschen mit Lernschwierigkeiten) pruefen lassen | PR | PR | Anspruch: UI/`styleApplied` darf Konformitaet nicht zusichern |
+| P1 | S.64; Webseite "Regeln" | Text immer von Pruefern (Menschen mit Lernschwierigkeiten) pruefen lassen; laut Webseite mindestens 2 Pruefer | PR | PR | Anspruch: UI/`styleApplied` darf Konformitaet nicht zusichern |
 
 ## Sprachgeltung (Uebertragbarkeit auf andere Sprachen)
 Alle Quellen sind deutsch und beschreiben deutsche Leichte Sprache. Der Handler und das
