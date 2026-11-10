@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "erasableSyntaxOnly": true,
+    "noEmit": true
+  },
+  "include": ["eval/**/*.ts", "tests/ls-rules.test.ts", "tests/ls-check-cli.test.ts"]
+}
