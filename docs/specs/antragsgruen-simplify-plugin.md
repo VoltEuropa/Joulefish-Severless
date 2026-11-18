@@ -1,0 +1,391 @@
+# Spec: `joulefish_simplify` plugin v2 (stored, editable, multilingual, accessible)
+
+Status: DRAFT for review by JD and niStee. Not implemented. Derived 2026-11-18 from JD's
+upgrade brief (verbatim brief is the "Traceability" source, section 12), the endpoint code in
+`functions/simplify.js` (this repo), the Antragsgruen code at `main` (local checkout) and the
+draft PR <https://github.com/CatoTH/antragsgruen/pull/1364>: its review comments and the
+plugin source at the PR head (all 11 PHP files read in full, fetched 2026-11-18 via
+`git fetch refs/pull/1364/head`; the plugin is not in any local checkout).
+
+Companion: `docs/specs/leichte-sprache-rules.md` (rule catalogue, IDs `W*`, `S*`, `G*`, `P1`).
+This spec reuses its test classes **A** mechanical, **B** heuristic, **C** judged, **E** needs
+a product decision.
+
+Language of this file: English, because the consumers are the Antragsgruen maintainers and JD.
+The catalogue is German; rule IDs are quoted, not translated.
+
+## 0. How to read this spec
+
+- Requirement IDs are stable: `SIM-<area>-<n>`. Keywords MUST / SHOULD / MAY as in RFC 2119.
+- Every requirement has a **Verify** class (A/B/C/E above, or `M` = manual review) so the spec
+  can be turned into tests one-to-one. A requirement without a verify line is not done.
+- `needs-verification` marks a claim that was not checked against a primary source. It blocks
+  only the requirement that depends on it (see section 11).
+- Areas: `STO` storage, `EDT` editing and permissions, `LNG` languages, `API` endpoint
+  contract, `SEC` security, `A11Y` UI accessibility, `TYP` typography, `AI` disclosure and
+  disclaimers, `STD` standards links, `UX` behaviour.
+
+## 1. Scope and non-goals
+
+In scope: the plugin at `plugins/joulefish_simplify/` in Antragsgruen (reader-side panel on the
+motion page) and the contract between plugin and the Joulefish endpoint
+(`functions/simplify.js` in this repo, language param and mode names).
+
+Out of scope for this spec:
+- Moving to the 4.18 section-autofill hook with a submitter review step (open decision D1, the
+  storage model below is designed so that move stays possible).
+- Amendments (`Amendment` objects). Motions only.
+- Translation between languages (open decision D3). Default: simplify in the motion's own
+  language.
+- Making any claim that output conforms to a standard (see `SIM-AI-6`).
+- Quality of the LLM output itself. That is the rule catalogue's job, not the plugin's.
+
+## 2. Current state (facts, as of 2026-11-18)
+
+| Fact | Source |
+|---|---|
+| Plugin has 12 files: `Module.php`, `LayoutHooks.php`, `controllers/SimplifyController.php`, `views/motion_hook.php`, `README.md`, messages for ca, de, en, es, fr, nl, sv | PR #1364 file list |
+| Result is cached in the motion's `extraData` under a key `joulefish_<lang>_<mode>` (text, rendered HTML, `styleApplied`, `modeUsed`, SHA-1 of the motion text); a changed motion text silently triggers regeneration, so it is a cache, not a record | `SimplifyController.php` (cache block) |
+| `<lang>` in that key is the **visitor's UI language** (`Yii::$app->language`), which the action overwrites from the request parameter `lang`; the endpoint is never sent a language | `SimplifyController.php` (`$lang` handling), `motion_hook.php` (`currentLang`) |
+| Controller extends `yii\web\Controller`, uses `Motion::findOne()` with no consultation or readability check, `$enableCsrfValidation = false` (the JS already sends `X-CSRF-Token`, so re-enabling needs no JS change) | `SimplifyController.php`, `motion_hook.php` |
+| `views/motion_hook.php` writes `styleApplied`, upstream error text and `err.message` through `innerHTML` unescaped; panel is an `h4` with inline `<style>`/`<script>`; no `aria-*`, no live region, spinner only; markdown goes through `Markdown::process` + `correctHtmlErrors`, which is not a sanitiser | `views/motion_hook.php`, `SimplifyController.php` |
+| Upstream error bodies and exception messages are returned to the browser verbatim | `SimplifyController.php` (error branch) |
+| German labels today: `mode_plain` = "Stark vereinfachte Sprache", `mode_easy` = "Leichte Sprache". The brief assigns them the other way (`plain` = Einfache Sprache, `easy` = Stark vereinfachte Sprache) | `messages/de/joulefish_simplify.php`, brief |
+| Panel is injected by the layout hook `beforeMotionView`; route `joulefish_simplify/simplify/process` | `LayoutHooks.php`, `Module.php` |
+| Default endpoint is hard-coded to a third-party host; env `JOULEFISH_API_URL` overrides | PR README, review thread |
+| The endpoint reads `{text, model, mode}` only. It has **no `lang` parameter**: it detects de/en/nl itself (anything else: "Other languages") and locks the output to the detected language | `functions/simplify.js:9-12, 23, 110, 167` |
+| Mode `easy` in the endpoint prompt claims "Leichte Sprache ... DIN SPEC 33429:2025-03"; `styleApplied` can echo that text back | `functions/simplify.js:19-28, 186` |
+| Endpoint response: `{simplifiedText, language, styleApplied, modelUsed, modeUsed}`. No `max_tokens` on the OpenAI-compatible path | `functions/simplify.js:241-249`, review thread |
+| Antragsgruen stores per-motion JSON in `IMotion::extraData` via `getExtraDataKey()` / `setExtraDataKey()` (whole-blob read-modify-write, no row lock) | `models/db/IMotion.php:828-847` |
+| Motion text permission is `Motion::canEditText()`; privilege constant `PRIVILEGE_MOTION_TEXT_EDIT`; initiator test `Motion::iAmInitiator()` | `models/db/Motion.php:545-562`, `models/settings/Privileges.php:31` |
+| Plugin controllers should use `app\controllers\Base::getMotionWithCheck()` | `controllers/Base.php:584` |
+| The host motion page renders section titles as `<h2>` | `views/motion/show.php:126` |
+
+## 3. Architecture overview
+
+```
+ Visitor / editor browser
+        |  (1) GET motion page: LayoutHooks renders panel server-side with stored text
+        |  (2) POST plugin actions (CSRF token, consultation-scoped)
+        v
+ SimplifyController (extends Base)         <-- permission + access checks live here only
+        |                  \
+        |                   v
+        |            SimplificationStore  (reads/writes extraData['joulefish_simplify'])
+        v
+ EndpointClient  --HTTPS-->  Joulefish endpoint (configured by admin, no default)
+        ^
+        |  response is sanitised by Sanitizer before it is stored or rendered
+```
+
+New or changed units inside `plugins/joulefish_simplify/` (names are proposals, not contracts):
+
+| Unit | Responsibility | Requirement areas |
+|---|---|---|
+| `SimplificationStore` | Pure PHP: read, write, staleness, normalise keys. No Yii controller code, unit-testable with a fake `Motion` | STO, LNG |
+| `Sanitizer` | Markdown subset to safe HTML, allowlist. Pure function | SEC, TYP |
+| `EndpointClient` | Builds the request, enforces timeout and size limits, maps errors | API, SEC |
+| `StandardsLinks` | Language code to link list, config-driven, fallback chain | STD, LNG |
+| `SimplifyController` | Actions `get`, `generate`, `save`, `review`. Auth, CSRF, validation | EDT, SEC |
+| `views/panel.php` (replaces `motion_hook.php`) | Server-rendered semantic panel; JS only enhances | A11Y, AI, UX |
+| `web/` JS and CSS | Mode toggle, edit form, live region updates, focus handling | A11Y, TYP |
+| `messages/<lang>/joulefish_simplify.php` | All UI strings | LNG |
+
+Design choice: **server-render the stored text** into the page. This makes the content available
+without JS, to screen readers and to print, and removes most `innerHTML` use (`SIM-SEC-4`).
+
+## 4. Data model
+
+One extraData key, versioned, replacing the per-lang-per-mode keys (`SIM-STO-1`):
+
+```json
+{
+  "joulefish_simplify": {
+    "v": 1,
+    "items": {
+      "de": {
+        "plain": {
+          "text": "...sanitised markdown subset...",
+          "origin": "ai",
+          "sourceHash": "sha1 of the motion text this was made from",
+          "styleApplied": "string returned by endpoint, display only",
+          "modelUsed": "string returned by endpoint",
+          "generatedAt": "2026-11-18T10:00:00Z",
+          "editedAt": null,
+          "editedBy": null,
+          "targetGroupReview": { "done": false, "at": null, "by": null, "note": null }
+        },
+        "easy": { "...": "same shape" }
+      }
+    }
+  }
+}
+```
+
+- `origin` is `ai` or `ai_human_edited`. There is no `human` value: the text always started as
+  AI output (`SIM-AI-2`). A text typed from scratch by an editor is `ai_human_edited` with an
+  empty `generatedAt` only if D5 decides to allow that; default: not allowed.
+- `editedBy` stores the Antragsgruen user id, nothing else (no name, no email).
+- `targetGroupReview` is an assertion by an editor, not a certification (`SIM-AI-6`).
+- Language key = see `SIM-LNG-1`. Mode key = `plain` or `easy` only (allowlist).
+
+## 5. Requirements
+
+### 5.1 Storage (`STO`)
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-STO-1 | Stored simplifications live in one extraData key `joulefish_simplify` shaped as section 4, one entry per normalised language and per mode. Both modes are stored independently. | A (unit, store) |
+| SIM-STO-2 | A stored entry is served to every visitor who may read the motion, without any call to the endpoint. | A (acceptance, endpoint stubbed to fail) |
+| SIM-STO-3 | A stored entry is replaced only by (a) an explicit authorised `generate` with `regenerate=1`, or (b) an authorised `save`. A visitor view, a page reload or a changed motion text never overwrites it. | A (unit + acceptance) |
+| SIM-STO-4 | `sourceHash` records the motion text at generation time. When the current motion text hash differs, the panel still serves the stored text and shows an "outdated, motion changed after this version was made" notice. The text is never silently regenerated. | A |
+| SIM-STO-5 | Write is read-modify-write on the motion's extraData. Two concurrent saves for different language or mode keys MUST not lose each other. Minimum: re-read inside the save and merge only the touched key; document the residual race for the same key (last write wins, `editedAt` shown). | A (concurrency test with two stores) |
+| SIM-STO-6 | One-time migration: legacy keys `joulefish_<lang>_<mode>` are read as `origin: ai` entries on first access and are not deleted by the plugin. | A |
+| SIM-STO-7 | Stored text length is capped (config, default 50,000 characters per entry); over-limit save is rejected with a translated error, nothing is stored. | A |
+
+### 5.2 Editing and permissions (`EDT`)
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-EDT-1 | Who may edit, regenerate, mark reviewed: a user with `PRIVILEGE_MOTION_TEXT_EDIT` for this motion (`PrivilegeQueryContext::motion($motion)`), or the motion's initiator (`iAmInitiator()`) while `Motion::canEditText()` is true. Everyone else gets 403 on every write action. See D4 for the initiator rule. | A (permission matrix test: admin, moderator, initiator editable, initiator locked, other user, guest) |
+| SIM-EDT-2 | The edit control is rendered only for authorised users, but the server check in the action is the actual gate. A hidden button without the server check fails the verify. | A |
+| SIM-EDT-3 | `save` stores the edited text, sets `origin: ai_human_edited`, `editedAt`, `editedBy`, and **resets `targetGroupReview.done` to false** (the reviewed text no longer exists). | A |
+| SIM-EDT-4 | `generate` with `regenerate=1` on an entry that is `ai_human_edited` requires an explicit confirmation step in the UI and a `confirmOverwrite=1` parameter; without it the server returns 409 and keeps the text. | A |
+| SIM-EDT-5 | `review` sets or clears `targetGroupReview.done` with timestamp, user id and an optional note (max 500 chars). It does not change `text` or `origin`. | A |
+| SIM-EDT-6 | The edit form works with keyboard only, has a visible label per field, a save and a cancel button, and returns focus to the edit button after save or cancel. | M + A11Y checks |
+| SIM-EDT-7 | An unsaved edit shows a "you have unsaved changes" warning on leaving the page (beforeunload) or switching mode. | M |
+
+### 5.3 Languages (`LNG`)
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-LNG-1 | Storage key: lowercase primary language subtag of the motion text language (`de-AT`, `de-CH`, `de_DE` all map to `de`). The language comes from the consultation or motion language setting, **never from a request parameter** the visitor controls. Region is kept only for UI strings and standards-link lookup. | A (table test of 12 inputs) |
+| SIM-LNG-2 | Accepted language values are validated against an allowlist pattern `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$` and against the set of languages the plugin has messages or an endpoint profile for; anything else is rejected, not stored (this removes the cache-key flooding named in the PR review). | A (positive + hostile: `../`, 5 KB string, `de;DROP`) |
+| SIM-LNG-3 | UI strings fall back by chain: exact locale (`de-AT`) then primary (`de`) then `en`. A missing key in a present language falls back per key, never shows the key name. | A |
+| SIM-LNG-4 | Message files exist for de and en, complete (a test compares key sets against `en`). The five existing others (ca, es, fr, nl, sv) are kept and must contain every key, or fall back per `SIM-LNG-3`. Adding a language = adding one messages file plus optionally one standards-links entry, nothing else. | A |
+| SIM-LNG-5 | German is the reference language: terms are fixed as `mode_plain` = "Einfache Sprache", `mode_easy` = "Stark vereinfachte Sprache". This **changes** the current de file, where `mode_easy` reads "Leichte Sprache"; the other six message files must be re-checked for the same label. The label "Leichte Sprache" is not used for any AI output label (see `SIM-AI-6`). | A (string test over all message files) |
+| SIM-LNG-6 | The plugin sends the explicit language code to the endpoint (`SIM-API-2`). The endpoint's behaviour for an unsupported language is defined in `SIM-API-3`. | A |
+| SIM-LNG-7 | Rule applicability by language follows the catalogue section "Sprachgeltung": German-only rules (WT1, W5, W9, W10, S4, T1, T2, Z5-Z8) are checked for `de` only. For `en`, `nl` and others no rule source exists in the three NLS PDFs (needs-verification: Inclusion Europe "Information for all"). | M |
+
+### 5.4 Endpoint contract (`API`) - changes land in this repo
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-API-1 | Endpoint URL and key come only from admin configuration (env, then plugin config file). **No built-in default URL.** If unset, the plugin renders nothing and sends nothing. The README documents that the motion text is sent to the configured host. | A |
+| SIM-API-2 | Request body gains `lang` (BCP 47 primary subtag, e.g. `de`) next to `text`, `mode`, `model`. `functions/simplify.js` and `server.ts` accept it; if absent, behaviour stays as today (backward compatible). | A (endpoint test, both with and without `lang`) |
+| SIM-API-3 | If `lang` is given, the endpoint uses it instead of its own detector and keeps "never translate: output language = `lang`". If the input text is clearly not in `lang`, the endpoint returns 422 `language_mismatch` rather than translating. (D3 may change this.) | A + C |
+| SIM-API-4 | Mode names are exactly `plain` and `easy`. The endpoint stops accepting the aliases `"A2 / Simple"` and `"a2"` on the new contract path (kept for old callers behind the absent-`lang` branch). | A |
+| SIM-API-5 | Response gains `standardLabel`: a neutral label of the guidance used (for example `"Plain language (ISO 24495-1)"`). The plugin displays its own translated label and shows `styleApplied` only inside a "technical details" disclosure, never as a headline claim. | A |
+| SIM-API-6 | The endpoint sets `max_tokens` (config, default derived from input length) on the OpenAI-compatible path, and returns input and output character counts (`inputChars`, `outputChars`) so partial input can be seen. | A |
+| SIM-API-7 | The endpoint prompt for mode `easy` no longer states that it produces "Leichte Sprache ... per DIN SPEC 33429". It says it applies the NLS-derived rules of the catalogue as far as automatable. Prompt text is a separate change reviewed against the catalogue. | M |
+| SIM-API-8 | Timeout 60 s, one retry on 5xx only, no retry on 4xx. Error responses are mapped to translated user messages; the raw upstream body is never shown. | A |
+
+### 5.5 Security (`SEC`)
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-SEC-1 | `SimplifyController` extends `app\controllers\Base` and loads the motion through `getMotionWithCheck()` so consultation scope and readability (unpublished, withdrawn, private) are enforced exactly as for the motion page. A motion the visitor cannot read gives the same answer through the plugin. | A (acceptance: unpublished motion by id as guest and as other user) |
+| SIM-SEC-2 | CSRF validation is on for all POST actions. The token is sent in a header or form field by the JS. `enableCsrfValidation = false` appears nowhere in the plugin. | A (grep guard test) |
+| SIM-SEC-3 | Write actions accept POST only. `get` is GET and has no side effects. | A |
+| SIM-SEC-4 | No `innerHTML` with unsanitised strings. Server-rendered HTML is escaped with `Html::encode` except the sanitised body (`SIM-SEC-5`). JS inserts status, error and `styleApplied` through `textContent`. | A (static guard on the JS + view) |
+| SIM-SEC-5 | Stored and rendered text passes `Sanitizer`: input is the markdown subset in `SIM-TYP-5`, output HTML allows only `p, ul, ol, li, strong, h3, h4, h5, br` with no attributes. Raw HTML, links, images, `javascript:` and event handlers are dropped. Sanitising runs at save and again at render. | A (positive fixtures + 15 hostile fixtures, incl. nested and malformed) |
+| SIM-SEC-6 | `generate` is rate-limited per user or IP and per motion (config, default 5 generations per motion per hour, 30 per IP per hour) because each call costs LLM money. Over-limit gives 429. | A |
+| SIM-SEC-7 | Who may trigger `generate`: editors (`SIM-EDT-1`). Visitor-triggered generation is off by default (config `allowVisitorGeneration`, D2). | A |
+| SIM-SEC-8 | The API key is never rendered, logged or returned to the browser. Logs contain motion id, language, mode, status, char counts, never the motion text. | A + M |
+| SIM-SEC-9 | Endpoint URL must be `https` (or `http` to `localhost`, config flag for dev only). The client refuses redirects to another host. | A |
+
+### 5.6 UI accessibility (`A11Y`)
+
+Target: WCAG 2.2 AA as the working reading of "WCAG 2.1/2.2 AA / EN 301 549" in the brief.
+Which clause of the European Accessibility Act or EN 301 549 applies to this plugin was not
+assessed (needs-verification); the requirements below are testable on their own.
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-A11Y-1 | The panel is a `<section aria-labelledby="jfs-heading">` with a `<h2 id="jfs-heading">`, matching the host page where section titles are `<h2>`. Inside, each mode is an `<article>` with an `<h3>`. Generated headings are shifted so the deepest level fits (no skipped level, no `h1`). The heading level base is configurable for other layouts. | A (axe `heading-order`, page-level test) |
+| SIM-A11Y-2 | Mode switch is two real `<button type="button">` elements in a `role="group"` with a group label. Each has `aria-pressed` (true or false). If implemented instead as tabs, use full tabs pattern (`role=tablist`, arrow keys); do not mix. Default: toggle buttons with `aria-pressed` and the article shown/hidden with `hidden`. | A + M |
+| SIM-A11Y-3 | Any control that discloses a region (edit form, technical details) uses `aria-expanded` and `aria-controls`. | A |
+| SIM-A11Y-4 | One persistent `aria-live="polite"` status region receives generation, saving, error and review messages. The region exists in the initial HTML (not created on demand). The result container carries `aria-busy="true"` during generation and `false` after. | A (DOM test) + M with NVDA or Orca (record which) |
+| SIM-A11Y-5 | Every control has an accessible name that includes the mode where ambiguous, for example "Edit Einfache Sprache" (not "Edit"). Icons carry no meaning alone. | A (axe `button-name`) |
+| SIM-A11Y-6 | Visible focus: `:focus-visible` outline at least 2 px, offset 2 px, contrast at least 3:1 against adjacent colours; never `outline: none` without a replacement. | A (CSS guard) + M |
+| SIM-A11Y-7 | Contrast: normal text at least 4.5:1, large text and UI component borders at least 3:1, in light theme and in the host's dark/high-contrast variants if any. Notices (AI badge, warning) use a solid background and a text colour pair listed in the CSS with its computed ratio in a comment. | A (axe `color-contrast`, pa11y) |
+| SIM-A11Y-8 | Information is never colour-only: each status (AI, edited, reviewed, outdated, error) has a text label. | M |
+| SIM-A11Y-9 | Works with keyboard only, no keyboard trap, tab order follows visual order, edit form reachable and submittable. | M |
+| SIM-A11Y-10 | Respects `prefers-reduced-motion` (no animation on panel changes) and 200 percent zoom and 320 px width without horizontal scroll or loss of function. | M |
+| SIM-A11Y-11 | The panel has `lang` set to the text language on the text container (`lang="de"`), so screen readers pronounce a German simplification on an English page correctly. | A |
+| SIM-A11Y-12 | The repo's pa11y workflow (branch `ci/add-pa11y-accessibility-workflow` in the Antragsgruen fork, status needs-verification) covers a motion page that has stored simplifications in both modes. | A |
+
+### 5.7 Typography and output rendering (`TYP`)
+
+Aligned with catalogue rows G1-G4, G5, G9, G11 (source: NLS rulebook S.48-56).
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-TYP-1 | Text container: `line-height: 1.7` (brief range 1.6-1.8; catalogue G3 says 1.5 minimum), `font-size` in `rem` and not smaller than the host body size and not below 14 pt equivalent (about 1.17 rem; unit of the NLS "14" needs verification, also answers the "text too small" report), `text-align: left` (G4), no justified text. | A (CSS guard) |
+| SIM-TYP-2 | Line length `max-width: 70ch` (brief range 65-75ch). | A |
+| SIM-TYP-3 | Spacing: paragraphs `margin-block: 1em`, list items `margin-block: 0.5em`, headings with more space above than below. | M |
+| SIM-TYP-4 | One sentence per line is preserved in rendering (catalogue G5): a single newline inside a paragraph renders as a visible line break in the panel. | A (fixture: 3 sentences in, 3 lines out) |
+| SIM-TYP-5 | Accepted Markdown subset from the endpoint: paragraphs, `#`-`###` headings, `-`/`*` bullet lists, numbered lists, `**bold**`. Italic and ALL CAPS emphasis are not rendered as emphasis (catalogue G11); `*italic*` is shown as plain text. Anything else is escaped text. | A (fixtures) |
+| SIM-TYP-6 | Bold survives the sanitiser (needed for W11, negation words in bold) and is rendered as `<strong>`. | A |
+| SIM-TYP-7 | Print stylesheet: panel prints on its own page region with the AI notice and mode label included; copy-to-clipboard copies plain text with line breaks, including the one-line AI notice as last line. | M |
+| SIM-TYP-8 | Read-aloud friendly: no decorative characters in the DOM text, abbreviation expansions are the text itself, list semantics real `<ul>/<ol>`. Optional `<button>` "Read aloud" using the browser's `speechSynthesis` only if D6 approves (privacy of the voice engine not assessed). | M |
+
+### 5.8 AI disclosure and disclaimers (`AI`)
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-AI-1 | Every rendered simplification shows, directly above the text and inside the same `<article>`, a notice that it was **generated by AI**. It is part of the content, not a tooltip, and is also part of the copy and print output (`SIM-TYP-7`). Text in de: "Dieser Text wurde mit KI erstellt." | A |
+| SIM-AI-2 | If `origin` is `ai_human_edited`, the notice changes to say it was **created with AI and edited by a person** ("Dieser Text wurde mit KI erstellt und von einer Person bearbeitet."). The AI origin is still stated. There is never a state that says only "edited by a person". | A (state table: ai, ai_human_edited, reviewed) |
+| SIM-AI-3 | In mode `easy` an additional distinct, prominent block (role `note`, own heading-less landmark label) states two things: (1) the text is AI-generated, (2) it must be reviewed and validated by representatives of the target audience (Pruefgruppe) before it may officially be labelled or published as Leichte Sprache or Einfache Sprache, and the applicable guidelines must be followed in full. | A (string + DOM test per language that has a message) |
+| SIM-AI-4 | The `easy` notice is shown when the mode is displayed, when it is generated, when it is edited and in print. It cannot be dismissed. It is shown even when `targetGroupReview.done` is true (the claim of review is displayed in addition, `SIM-AI-5`). | A |
+| SIM-AI-5 | When `targetGroupReview.done` is true the panel shows "Review by target group recorded on <date> by an editor; the plugin cannot verify this" next to, not instead of, the AI notice. | A |
+| SIM-AI-6 | The plugin never states or implies that a text conforms to Leichte Sprache, Einfache Sprache or any standard. Banned phrases in UI strings, in `styleApplied` headline display and in README: "complies with", "conforms to", "entspricht der Norm", "zertifiziert", and bare use of "Leichte Sprache" as a label of output. The reasoning is NLS rule P1 (checked by 2 or more people with learning difficulties) and the project's earlier commit "einfache sprache is not allowed to claim". Plain-language "Einfache Sprache" appears only as the *name of the mode* (`mode_plain`). | A (banned-phrase test over all messages and views) + M |
+| SIM-AI-7 | For languages without a translated `easy` disclaimer, the English text is shown, never nothing. A test fails if any message file lacks the disclaimer keys. | A |
+| SIM-AI-8 | Whether additional legal transparency duties apply to AI-generated public text (for example EU AI Act transparency rules) was not assessed. needs-verification, owner JD or the host organisation. Does not block the requirements above. | E |
+
+### 5.9 Standards links (`STD`)
+
+The brief names guidelines per language. Not all names or URLs are confirmed; **no URL below is
+final until checked**. The mapping is data, not code.
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-STD-1 | A config file `standards.php` in the plugin maps language code to a list of `{labelKey, url, kind}`. Lookup chain: exact locale, primary subtag, `en`. Admins can override or extend it in plugin config. | A |
+| SIM-STD-2 | The links render inside the output panel for **both** modes as a list under an `<h3>` "Guidelines and standards", opening in the same tab, link text states what it is (not "click here"), external links marked for screen readers. | A |
+| SIM-STD-3 | A link whose host is not on a config allowlist is not rendered. A dead-link check job (not part of the page load) reports 4xx and 5xx. | A |
+| SIM-STD-4 | Initial mapping content, with status: | |
+
+| Lang | Candidate | Status |
+|---|---|---|
+| de | Netzwerk Leichte Sprache, "Regeln" page `https://www.netzwerk-leichte-sprache.de/ls/das-netzwerk-und-die-leichte-sprache/regeln` | verified 2026-11-09 in the rule catalogue |
+| de | DIN SPEC 33429:2025-03 (Leichte Sprache) | cited by handler, not read, needs-verification (publisher page) |
+| de | DIN ISO 24495-1 (plain language) | cited by handler and brief, not read, needs-verification |
+| de | BITV 2.0 | named in brief, needs-verification (official text URL) |
+| de | "DIN-Fachbericht" | named in brief, **unidentified**; likely meant one of the DIN items above. Ask JD which document. Not rendered until identified |
+| de | DIN 8581-1:2024-05 | in handler prompt as plain-language standard, not read, needs-verification; brief does not list it |
+| en and other EU languages | ISO 24495-1 | needs-verification |
+| en and other EU languages | Inclusion Europe, "Information for all" | named in catalogue (TG S.23-24, 2013) and brief, not read, needs-verification |
+
+### 5.10 UX behaviour (`UX`)
+
+| ID | Requirement | Verify |
+|---|---|---|
+| SIM-UX-1 | On load each mode toggle shows whether a stored version exists, as text ("saved" / "not yet available"), and whether it is edited, reviewed or outdated. | A |
+| SIM-UX-2 | A mode without a stored version: editors see a "Generate" button; visitors see "not available yet" (default, `SIM-SEC-7`). | A |
+| SIM-UX-3 | While generating: button disabled, `aria-busy`, status message in live region, a cancel path, and a timeout message after 60 s. No spinner-only feedback. | A + M |
+| SIM-UX-4 | Errors are shown as plain translated text in the live region plus inline near the control. No raw HTTP codes or upstream bodies. | A |
+| SIM-UX-5 | A copy button copies plain text and announces "Copied" in the live region; failure announces the failure. | M |
+| SIM-UX-6 | The panel is collapsed or compact by default only if D7 says so; default: expanded section above the motion text as today. | E |
+| SIM-UX-7 | Plugin stays inactive (renders nothing, registers no routes that do work) when not configured (`SIM-API-1`). | A |
+
+## 6. Acceptance scenarios (Given / When / Then)
+
+1. **Visitor reads stored text.** Given motion M with stored `de/plain` and the endpoint
+   unreachable, when a guest opens M, then the panel shows the text with the AI notice, no
+   endpoint call happened, and the page has one `h2` for the panel with no skipped heading.
+2. **Editor edits and the review flag resets.** Given a stored `de/easy` with
+   `targetGroupReview.done = true`, when an editor saves changed text, then `origin` is
+   `ai_human_edited`, review is `false`, the notice says AI plus edited, and the `easy` block is
+   still visible.
+3. **Reload does not overwrite.** Given an edited text, when 10 guests reload and the motion
+   text is unchanged, then the stored text is byte-identical.
+4. **Changed motion shows outdated.** Given a stored text with an old `sourceHash`, when the
+   motion text is changed, then the page shows the outdated notice, keeps the text, and offers
+   regenerate to editors only.
+5. **Regenerate asks first.** Given an edited text, when an editor posts `regenerate=1`
+   without `confirmOverwrite=1`, then 409 and unchanged text.
+6. **No access, no content.** Given an unpublished motion, when a guest posts `get` or
+   `generate` with its id, then the response is the same as the motion page gives (not found
+   or forbidden), no text, no endpoint call.
+7. **Hostile content.** Given endpoint output containing `<img onerror=...>`, a `javascript:`
+   link and a 2 MB string, when it is generated, then nothing executable is stored, nothing is
+   rendered unescaped, and the oversize entry is rejected.
+8. **Regional locale.** Given a consultation language `de-AT`, then the key is `de`, the UI
+   uses the `de` strings, and standards links use the `de` entry; for `pt-BR` with no pt
+   messages the UI shows English and the key is `pt`.
+9. **Not configured.** Given no endpoint configured, then the page has no panel, no JS file is
+   loaded, no request leaves the server.
+10. **Easy-mode disclaimer in print.** Given mode `easy` displayed, when the page is printed,
+    then the AI notice and the target-group-review notice are on the printout.
+
+## 7. Conflicts between the brief, the PR review and the code
+
+| Topic | Brief (JD) | PR review / code | Spec resolution |
+|---|---|---|---|
+| Language key | "stored under normalised language keys" | Review: do not put `lang` into the cache key (user-controlled). Code today keys on the visitor's UI language | Key comes from the motion's language, normalised, validated (`SIM-LNG-1/2`). Both satisfied; a German visitor on an English UI now sees the same stored text as everyone else |
+| Endpoint default | Names `simplify-joulefish.fn.deploybase.eu` | Review: no default host, plugin inactive until configured | No default (`SIM-API-1`); the host may appear as an example in the README. JD to confirm (D8) |
+| Language to API | "Pass the explicit target language code" | Endpoint ignores any `lang`; detects and locks output | Endpoint change in this repo (`SIM-API-2/3`) |
+| Visitor generation | "served to visitors without being overwritten" | Today any visitor triggers LLM calls | Visitors read; editors generate by default (`SIM-SEC-7`, D2) |
+| Mode label | `plain` = "Einfache Sprache", `easy` = "Stark vereinfachte Sprache" | PR de file today: `plain` = "Stark vereinfachte Sprache", `easy` = "Leichte Sprache"; handler prompt and `styleApplied` also say "Leichte Sprache ... DIN SPEC 33429" | `SIM-API-5/7`, `SIM-AI-6` |
+| Reader widget vs. admin section | Brief keeps the reader widget | Review proposes 4.18 autofill hook plus submitter review | Open D1 |
+| Initiator editing | "motion authors" | `canEditText()` depends on the motion phase | Open D4 |
+
+## 8. Test plan
+
+Use the Antragsgruen test stack (Codeception; unit tests for pure classes, acceptance for
+controller actions with a stubbed endpoint). Every guard ships as a **positive/negative pair
+with a sensitivity probe** (inject the bad state, watch it fail, revert, watch it pass), per
+project policy.
+
+| Layer | Covers | Probe |
+|---|---|---|
+| Unit: `SimplificationStore`, `Sanitizer`, `StandardsLinks`, language normaliser | STO, LNG, SEC-5, STD | Remove allowlist entry, expect a hostile fixture to fail |
+| Unit: message key parity and banned phrases | LNG-4, AI-6, AI-7 | Add "entspricht der Norm" to one file, expect red |
+| Static guards (grep tests) | SEC-2, SEC-4, A11Y-6 | Add `enableCsrfValidation = false`, expect red |
+| Acceptance (stubbed endpoint) | EDT permission matrix, SEC-1, STO-2/3, scenarios 1-10 | Remove the server-side permission check but keep the hidden button, expect `EDT-2` red |
+| Accessibility (axe or pa11y on a seeded motion page) | A11Y-1..5, 7, 11, 12 | Skip a heading level, expect red |
+| Manual checklist with screen reader and keyboard | A11Y-4, 6, 8-10, TYP-7 | Record tool and version in the PR |
+| Endpoint tests in this repo | API-2..6 | Send `lang` with mismatching text, expect 422 |
+| LLM output rubric (separate effort) | catalogue classes A/B/C | Out of scope here |
+
+## 9. Implementation order (red-green slices)
+
+1. `Sanitizer` + `SimplificationStore` + language normaliser (pure, fully unit-tested).
+2. Controller hardening: Base controller, access check, CSRF, POST-only, allowlists (closes the
+   four blocking review points). Ships as its own PR to unblock the draft.
+3. Endpoint: `lang`, `max_tokens`, char counts, mode contract (this repo).
+4. Persistent storage + editor actions + permission matrix.
+5. Server-rendered accessible panel, JS enhancement, live region.
+6. Disclosure and disclaimers, messages de/en, banned-phrase guard.
+7. Typography/print CSS, standards links with verified URLs.
+8. Remaining languages, pa11y coverage.
+
+## 10. Documentation (definition of done)
+
+README of the plugin: configuration (no default endpoint, data-flow statement: the motion text
+leaves the server to the configured host), permissions table, storage format and migration,
+how to add a language, how to override standards links, and the statement that outputs are
+AI-generated drafts and not Leichte Sprache.
+
+## 11. Open decisions (block only the requirement named)
+
+| # | Decision | Recommendation | Blocks |
+|---|---|---|---|
+| D1 | Keep the reader-side widget, or move to an admin-configured section filled by the 4.18 autofill hook with submitter review (review comment, issue #913)? | Ship this spec on the widget first (the store is hook-agnostic), decide the hook with CatoTH in the PR thread | Nothing now; shapes a later spec |
+| D2 | May anonymous visitors trigger generation? | No by default (cost, abuse); config flag | `SIM-SEC-7`, `SIM-UX-2` |
+| D3 | Is "target language" the language of the motion text (simplify only) or may the plugin translate while simplifying? | Simplify only; translation is a second feature with its own rules and risk | `SIM-API-3`, `SIM-LNG-1` |
+| D4 | May an initiator edit the simplification after submission, when `canEditText()` is false? | Only while `canEditText()`; admins/moderators always | `SIM-EDT-1` |
+| D5 | May an editor create a simplification from scratch (no AI origin)? | No in v1 | data model `origin` |
+| D6 | Read-aloud button via browser speech synthesis? | Defer | `SIM-TYP-8` |
+| D7 | Panel collapsed or expanded by default? | Expanded | `SIM-UX-6` |
+| D8 | Is the deploybase host allowed as documented example, and who operates it (data-processing terms)? | README example only, JD answers who processes the data | `SIM-API-1` docs |
+| D9 | Which document is the "DIN-Fachbericht" in the brief? | Ask JD | `SIM-STD-4` |
+| D10 | Does editing reset the review flag? | Yes (`SIM-EDT-3`), confirm with JD | `SIM-EDT-3` |
+| D11 | Catalogue E-rows (Z3, T2, Z5-Z7, heading convention, thresholds) | Unchanged, they affect the endpoint prompt not the plugin | none here |
+
+## 12. Traceability (brief section to requirements)
+
+| Brief section | Requirements |
+|---|---|
+| 1 Storage and editing | STO-1..7, EDT-1..7, SIM-AI-2, AI-5 |
+| 2 Multilingual | LNG-1..7, API-2, API-3, STD-1 |
+| 3 EAA / WCAG UI | A11Y-1..12 |
+| 3 Typography | TYP-1..8 |
+| 4 AI transparency and `easy` disclaimer | AI-1..8 |
+| 4 Standards links | STD-1..4 |
+| 5 CSRF, permissions | SEC-1..3, SEC-6, SEC-7, EDT-2 |
+| 5 XSS | SEC-4, SEC-5 |
+| 5 UX (tab states, copy, print, errors) | UX-1..7, TYP-7 |
+
+The brief itself is in the session transcript of 2026-11-18 and is not committed. Add it to
+`docs/specs/` as a quoted appendix only if JD agrees (it was given to niStee as a prompt).
