@@ -1,6 +1,7 @@
 # Spec: `joulefish_simplify` plugin v2 (stored, editable, multilingual, accessible)
 
-Status: DRAFT for review by JD and niStee. Not implemented. Derived 2026-11-18 from JD's
+Status: DRAFT for review by JD and niStee. Not implemented. 2026-11-19: JD answered D1
+(reader widget) and D9 (standards, see section 11). Derived 2026-11-18 from JD's
 upgrade brief (verbatim brief is the "Traceability" source, section 12), the endpoint code in
 `functions/simplify.js` (this repo), the Antragsgruen code at `main` (local checkout) and the
 draft PR <https://github.com/CatoTH/antragsgruen/pull/1364>: its review comments and the
@@ -32,8 +33,9 @@ motion page) and the contract between plugin and the Joulefish endpoint
 (`functions/simplify.js` in this repo, language param and mode names).
 
 Out of scope for this spec:
-- Moving to the 4.18 section-autofill hook with a submitter review step (open decision D1, the
-  storage model below is designed so that move stays possible).
+- Moving to the 4.18 section-autofill hook with a submitter review step (D1, decided by JD on
+  2026-11-19: stay with the reader-side widget; the storage model below keeps a later move
+  possible).
 - Amendments (`Amendment` objects). Motions only.
 - Translation between languages (open decision D3). Default: simplify in the motion's own
   language.
@@ -261,8 +263,8 @@ final until checked**. The mapping is data, not code.
 | de | DIN SPEC 33429:2025-03 (Leichte Sprache) | cited by handler, not read, needs-verification (publisher page) |
 | de | DIN ISO 24495-1 (plain language) | cited by handler and brief, not read, needs-verification |
 | de | BITV 2.0 | named in brief, needs-verification (official text URL) |
-| de | "DIN-Fachbericht" | named in brief, **unidentified**; likely meant one of the DIN items above. Ask JD which document. Not rendered until identified |
-| de | DIN 8581-1:2024-05 | in handler prompt as plain-language standard, not read, needs-verification; brief does not list it |
+| de | "DIN-Fachbericht" | named in brief. JD's answer (2026-11-19) names DIN ISO 24495-1 and DIN 8581-1 as the German plain-language references (B1, general public) and no separate Fachbericht; treated as meaning those two. Not rendered as its own entry |
+| de, mode `plain` | DIN 8581-1 | named by JD 2026-11-19 and used in handler prompt (`DIN 8581-1:2024-05`); not read, edition and publisher URL needs-verification |
 | en and other EU languages | ISO 24495-1 | needs-verification |
 | en and other EU languages | Inclusion Europe, "Information for all" | named in catalogue (TG S.23-24, 2013) and brief, not read, needs-verification |
 
@@ -317,7 +319,7 @@ final until checked**. The mapping is data, not code.
 | Language to API | "Pass the explicit target language code" | Endpoint ignores any `lang`; detects and locks output | Endpoint change in this repo (`SIM-API-2/3`) |
 | Visitor generation | "served to visitors without being overwritten" | Today any visitor triggers LLM calls | Visitors read; editors generate by default (`SIM-SEC-7`, D2) |
 | Mode label | `plain` = "Einfache Sprache", `easy` = "Stark vereinfachte Sprache" | PR de file today: `plain` = "Stark vereinfachte Sprache", `easy` = "Leichte Sprache"; handler prompt and `styleApplied` also say "Leichte Sprache ... DIN SPEC 33429" | `SIM-API-5/7`, `SIM-AI-6` |
-| Reader widget vs. admin section | Brief keeps the reader widget | Review proposes 4.18 autofill hook plus submitter review | Open D1 |
+| Reader widget vs. admin section | Brief keeps the reader widget | Review proposes 4.18 autofill hook plus submitter review | D1 decided by JD 2026-11-19: reader widget. The review suggestion stays a possible later spec |
 | Initiator editing | "motion authors" | `canEditText()` depends on the motion phase | Open D4 |
 
 ## 8. Test plan
@@ -361,7 +363,7 @@ AI-generated drafts and not Leichte Sprache.
 
 | # | Decision | Recommendation | Blocks |
 |---|---|---|---|
-| D1 | Keep the reader-side widget, or move to an admin-configured section filled by the 4.18 autofill hook with submitter review (review comment, issue #913)? | Ship this spec on the widget first (the store is hook-agnostic), decide the hook with CatoTH in the PR thread | Nothing now; shapes a later spec |
+| D1 | ~~Keep the reader-side widget, or move to the 4.18 autofill hook (issue #913)?~~ **Decided 2026-11-19 (JD): reader-side widget**, as "the most user-friendly option". niStee's review suggestion for the hook is not adopted for v2; CatoTH may still raise it in the upstream PR | Widget; store stays hook-agnostic | Nothing |
 | D2 | May anonymous visitors trigger generation? | No by default (cost, abuse); config flag | `SIM-SEC-7`, `SIM-UX-2` |
 | D3 | Is "target language" the language of the motion text (simplify only) or may the plugin translate while simplifying? | Simplify only; translation is a second feature with its own rules and risk | `SIM-API-3`, `SIM-LNG-1` |
 | D4 | May an initiator edit the simplification after submission, when `canEditText()` is false? | Only while `canEditText()`; admins/moderators always | `SIM-EDT-1` |
@@ -369,7 +371,7 @@ AI-generated drafts and not Leichte Sprache.
 | D6 | Read-aloud button via browser speech synthesis? | Defer | `SIM-TYP-8` |
 | D7 | Panel collapsed or expanded by default? | Expanded | `SIM-UX-6` |
 | D8 | Is the deploybase host allowed as documented example, and who operates it (data-processing terms)? | README example only, JD answers who processes the data | `SIM-API-1` docs |
-| D9 | Which document is the "DIN-Fachbericht" in the brief? | Ask JD | `SIM-STD-4` |
+| D9 | Which document is the "DIN-Fachbericht" in the brief? **Answered 2026-11-19 (JD):** DIN ISO 24495-1 and DIN 8581-1 (plain language, B1, general public). Remaining: JD did not say which standard the `easy` mode links to (candidate: DIN SPEC 33429, plus the NLS page), and none of these was read from a primary source | Link both DIN items for `plain`; ask JD about `easy`; verify URLs before rendering | `SIM-STD-4` rows still needs-verification |
 | D10 | Does editing reset the review flag? | Yes (`SIM-EDT-3`), confirm with JD | `SIM-EDT-3` |
 | D11 | Catalogue E-rows (Z3, T2, Z5-Z7, heading convention, thresholds) | Unchanged, they affect the endpoint prompt not the plugin | none here |
 
