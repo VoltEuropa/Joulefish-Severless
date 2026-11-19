@@ -173,7 +173,7 @@ One extraData key, versioned, replacing the per-lang-per-mode keys (`SIM-STO-1`)
 
 | ID | Requirement | Verify |
 |---|---|---|
-| SIM-API-1 | Endpoint URL and key come only from admin configuration (env, then plugin config file). **No built-in default URL.** If unset, the plugin renders nothing and sends nothing. The README documents that the motion text is sent to the configured host. | A |
+| SIM-API-1 | Endpoint URL and key come only from admin configuration, following the `translation_claude` precedent: a gitignored `credentials.json` plus a committed `credentials.example.json`, read by a small `Credentials` value object with `load(?string $path)` (so tests can point it at a fixture), environment variables overriding the file, and `null` (plugin inactive) when the key or URL is missing. The PR's `config.json` is replaced by that file. **No built-in default URL.** If unset, the plugin renders nothing and sends nothing. The README documents that the motion text is sent to the configured host. | A |
 | SIM-API-2 | Request body gains `lang` (BCP 47 primary subtag, e.g. `de`) next to `text`, `mode`, `model`. `functions/simplify.js` and `server.ts` accept it; if absent, behaviour stays as today (backward compatible). | A (endpoint test, both with and without `lang`) |
 | SIM-API-3 | If `lang` is given, the endpoint uses it instead of its own detector and keeps "never translate: output language = `lang`". If the input text is clearly not in `lang`, the endpoint returns 422 `language_mismatch` rather than translating. (D3 may change this.) | A + C |
 | SIM-API-4 | Mode names are exactly `plain` and `easy`. The endpoint stops accepting the aliases `"A2 / Simple"` and `"a2"` on the new contract path (kept for old callers behind the absent-`lang` branch). | A |
@@ -186,14 +186,14 @@ One extraData key, versioned, replacing the per-lang-per-mode keys (`SIM-STO-1`)
 
 | ID | Requirement | Verify |
 |---|---|---|
-| SIM-SEC-1 | `SimplifyController` extends `app\controllers\Base` and loads the motion through `getMotionWithCheck()` so consultation scope and readability (unpublished, withdrawn, private) are enforced exactly as for the motion page. A motion the visitor cannot read gives the same answer through the plugin. | A (acceptance: unpublished motion by id as guest and as other user) |
+| SIM-SEC-1 | `SimplifyController` extends `app\controllers\Base` and loads the motion through `getMotionWithCheck($motionSlug)` (the slug-based signature the `discourse` plugin controllers use, not the numeric id the PR posts) and reports failures through `showErrorpage()` or the plugin's JSON equivalent, so consultation scope and readability (unpublished, withdrawn, private) are enforced exactly as for the motion page. A motion the visitor cannot read gives the same answer through the plugin. | A (acceptance: unpublished motion by id as guest and as other user) |
 | SIM-SEC-2 | CSRF validation is on for all POST actions. The token is sent in a header or form field by the JS. `enableCsrfValidation = false` appears nowhere in the plugin. | A (grep guard test) |
 | SIM-SEC-3 | Write actions accept POST only. `get` is GET and has no side effects. | A |
 | SIM-SEC-4 | No `innerHTML` with unsanitised strings. Server-rendered HTML is escaped with `Html::encode` except the sanitised body (`SIM-SEC-5`). JS inserts status, error and `styleApplied` through `textContent`. | A (static guard on the JS + view) |
 | SIM-SEC-5 | Stored and rendered text passes `Sanitizer`: input is the markdown subset in `SIM-TYP-5`, output HTML allows only `p, ul, ol, li, strong, h3, h4, h5, br` with no attributes. Raw HTML, links, images, `javascript:` and event handlers are dropped. Sanitising runs at save and again at render. | A (positive fixtures + 15 hostile fixtures, incl. nested and malformed) |
 | SIM-SEC-6 | `generate` is rate-limited per user or IP and per motion (config, default 5 generations per motion per hour, 30 per IP per hour) because each call costs LLM money. Over-limit gives 429. | A |
 | SIM-SEC-7 | Who may trigger `generate`: editors (`SIM-EDT-1`). Visitor-triggered generation is off by default (config `allowVisitorGeneration`, D2). | A |
-| SIM-SEC-8 | The API key is never rendered, logged or returned to the browser. Logs contain motion id, language, mode, status, char counts, never the motion text. | A + M |
+| SIM-SEC-8 | The API key is never rendered, logged or returned to the browser. Logs contain motion id, language, mode, status, duration, char counts, never the motion text. The `translation_claude` logger (`runtime/logs/claude.log`) is the pattern to follow (own log file, status and timing per call), but its entries carry request and response content; this plugin's must not. | A + M |
 | SIM-SEC-9 | Endpoint URL must be `https` (or `http` to `localhost`, config flag for dev only). The client refuses redirects to another host. | A |
 
 ### 5.6 UI accessibility (`A11Y`)
@@ -237,7 +237,7 @@ Aligned with catalogue rows G1-G4, G5, G9, G11 (source: NLS rulebook S.48-56).
 | ID | Requirement | Verify |
 |---|---|---|
 | SIM-AI-1 | Every rendered simplification shows, directly above the text and inside the same `<article>`, a notice that it was **generated by AI**. It is part of the content, not a tooltip, and is also part of the copy and print output (`SIM-TYP-7`). Text in de: "Dieser Text wurde mit KI erstellt." | A |
-| SIM-AI-2 | If `origin` is `ai_human_edited`, the notice changes to say it was **created with AI and edited by a person** ("Dieser Text wurde mit KI erstellt und von einer Person bearbeitet."). The AI origin is still stated. There is never a state that says only "edited by a person". | A (state table: ai, ai_human_edited, reviewed) |
+| SIM-AI-2 | If `origin` is `ai_human_edited`, the notice changes to say it was **created with AI and edited by a person** ("Dieser Text wurde mit KI erstellt und von einer Person bearbeitet."). The AI origin is still stated. There is never a state that says only "edited by a person". This deliberately differs from the section-autofill convention (`IMotionSection::markAsAutofilled()`), where the auto-generated marker disappears as soon as a human edits; here the AI origin must persist (brief section 4). | A (state table: ai, ai_human_edited, reviewed) |
 | SIM-AI-3 | In mode `easy` an additional distinct, prominent block (role `note`, own heading-less landmark label) states two things: (1) the text is AI-generated, (2) it must be reviewed and validated by representatives of the target audience (Pruefgruppe) before it may officially be labelled or published as Leichte Sprache or Einfache Sprache, and the applicable guidelines must be followed in full. | A (string + DOM test per language that has a message) |
 | SIM-AI-4 | The `easy` notice is shown when the mode is displayed, when it is generated, when it is edited and in print. It cannot be dismissed. It is shown even when `targetGroupReview.done` is true (the claim of review is displayed in addition, `SIM-AI-5`). | A |
 | SIM-AI-5 | When `targetGroupReview.done` is true the panel shows "Review by target group recorded on <date> by an editor; the plugin cannot verify this" next to, not instead of, the AI notice. | A |
@@ -329,7 +329,11 @@ guidance but the panel never says the text conforms (`SIM-AI-6`).
 ## 8. Test plan
 
 Use the Antragsgruen test stack (Codeception; unit tests for pure classes, acceptance for
-controller actions with a stubbed endpoint). Every guard ships as a **positive/negative pair
+controller actions with a stubbed endpoint). File layout follows the existing plugin tests:
+unit tests in `tests/Unit/JoulefishSimplify<Unit>Test.php` (not inside the plugin directory),
+`#[Group('database')]` where a DB is needed, test doubles in `tests/Support/Helper/` (for
+example a `RecordingEndpointClient` modelled on `RecordingClaudeClient`), acceptance in
+`tests/Acceptance/plugins/`. Every guard ships as a **positive/negative pair
 with a sensitivity probe** (inject the bad state, watch it fail, revert, watch it pass), per
 project policy.
 
@@ -343,6 +347,22 @@ project policy.
 | Manual checklist with screen reader and keyboard | A11Y-4, 6, 8-10, TYP-7 | Record tool and version in the PR |
 | Endpoint tests in this repo | API-2..6 | Send `lang` with mismatching text, expect 422 |
 | LLM output rubric (separate effort) | catalogue classes A/B/C | Out of scope here |
+
+## 8a. Precedents in neighbouring plugins (verified 2026-11-19 against `upstream/main` c3765244 of 2026-11-16, version 4.17.1)
+
+| Topic | Precedent | Used by |
+|---|---|---|
+| External AI API plugin, inactive without credentials, optional | `plugins/translation_claude/` (`Credentials`, `ClaudeClient`, `ClaudeLogger`, README with "How it works / Setup") | `SIM-API-1`, `SIM-SEC-8`, README layout |
+| Credentials file | `credentials.json` gitignored + `credentials.example.json`; env overrides; `load(?path)` testable | `SIM-API-1` |
+| Per-plugin extraData key holding an array | `discourse` (`getExtraDataKey('discourse')`) | `SIM-STO-1` |
+| Plugin controller access | `discourse/controllers/MotionController.php`: extends `Base`, `getMotionWithCheck($motionSlug)` | `SIM-SEC-1` |
+| Generated-content marker | `IMotionSection::markAsAutofilled($pluginId)`, `HTMLTools::getSectionAutofillHint()`, cleared on human edit | contrast in `SIM-AI-2` |
+| Unit tests with a recording double | `tests/Unit/TranslationClaudeSectionTranslatorTest.php`, `TranslationClaudeClientTest.php`, `TranslationClaudeCredentialsTest.php` (template for a `Credentials` test), helpers `RecordingClaudeClient` and `TranslationClaudeModuleWithoutCredentials` (template for an inactive-without-config test) | section 8 |
+| Plugins with controllers | antragsgruen_sites, discourse, egp_usersync, generic_sso, green_manager, swagger_ui, gruene_ch_saml, gruene_de_saml, multisite_admin, openslides | pattern check only; only `discourse` was read in full |
+
+Note for D1: `translation_claude` is the upstream-blessed pattern for AI-filled content and it
+uses the autofill hook, which is what CatoTH's review pointed at. JD chose the reader widget;
+expect the maintainer to raise the hook again in the upstream PR.
 
 ## 9. Implementation order (red-green slices)
 
