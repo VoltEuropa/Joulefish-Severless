@@ -167,7 +167,7 @@ One extraData key, versioned, replacing the per-lang-per-mode keys (`SIM-STO-1`)
 | SIM-LNG-4 | Message files exist for de and en, complete (a test compares key sets against `en`). The five existing others (ca, es, fr, nl, sv) are kept and must contain every key, or fall back per `SIM-LNG-3`. Adding a language = adding one messages file plus optionally one standards-links entry, nothing else. | A |
 | SIM-LNG-5 | German is the reference language: terms are fixed as `mode_plain` = "Einfache Sprache", `mode_easy` = "Stark vereinfachte Sprache". This **changes** the current de file, where `mode_easy` reads "Leichte Sprache"; the other six message files must be re-checked for the same label. The label "Leichte Sprache" is not used for any AI output label (see `SIM-AI-6`). | A (string test over all message files) |
 | SIM-LNG-6 | The plugin sends the explicit language code to the endpoint (`SIM-API-2`). The endpoint's behaviour for an unsupported language is defined in `SIM-API-3`. | A |
-| SIM-LNG-7 | Rule applicability by language follows the catalogue section "Sprachgeltung": German-only rules (WT1, W5, W9, W10, S4, T1, T2, Z5-Z8) are checked for `de` only. For `en`, `nl` and others no rule source exists in the three NLS PDFs (needs-verification: Inclusion Europe "Information for all"). | M |
+| SIM-LNG-7 | Rule applicability by language follows the catalogue section "Sprachgeltung": German-only rules (WT1, W5, W9, W10, S4, T1, T2, Z5-Z8) are checked for `de` only. For `en`, `nl` and others no rule source exists in the three NLS PDFs (Inclusion Europe "Information for all" exists as a multilingual source and was read 2026-11-19, see `SIM-STD-4`; its rules were not mapped to the catalogue). | M |
 
 ### 5.4 Endpoint contract (`API`) - changes land in this repo
 
@@ -257,16 +257,20 @@ final until checked**. The mapping is data, not code.
 | SIM-STD-3 | A link whose host is not on a config allowlist is not rendered. A dead-link check job (not part of the page load) reports 4xx and 5xx. | A |
 | SIM-STD-4 | Initial mapping content, with status: | |
 
-| Lang | Candidate | Status |
+| Lang, mode | Entry and URL | Status (read 2026-11-19 unless noted) |
 |---|---|---|
-| de | Netzwerk Leichte Sprache, "Regeln" page `https://www.netzwerk-leichte-sprache.de/ls/das-netzwerk-und-die-leichte-sprache/regeln` | verified 2026-11-09 in the rule catalogue |
-| de | DIN SPEC 33429:2025-03 (Leichte Sprache) | cited by handler, not read, needs-verification (publisher page) |
-| de | DIN ISO 24495-1 (plain language) | cited by handler and brief, not read, needs-verification |
-| de | BITV 2.0 | named in brief, needs-verification (official text URL) |
-| de | "DIN-Fachbericht" | named in brief. JD's answer (2026-11-19) names DIN ISO 24495-1 and DIN 8581-1 as the German plain-language references (B1, general public) and no separate Fachbericht; treated as meaning those two. Not rendered as its own entry |
-| de, mode `plain` | DIN 8581-1 | named by JD 2026-11-19 and used in handler prompt (`DIN 8581-1:2024-05`); not read, edition and publisher URL needs-verification |
-| en and other EU languages | ISO 24495-1 | needs-verification |
-| en and other EU languages | Inclusion Europe, "Information for all" | named in catalogue (TG S.23-24, 2013) and brief, not read, needs-verification |
+| de, both | Netzwerk Leichte Sprache e.V., "Regeln" page `https://www.netzwerk-leichte-sprache.de/ls/das-netzwerk-und-die-leichte-sprache/regeln` | **verified**: HTTP 200, publisher's own page, links the rulebook PDF and two more. States no edition or date, and does not claim the rules are current (also read 2026-11-09) |
+| de, `easy` | DIN SPEC 33429:2025-03 "Empfehlungen fuer Deutsche Leichte Sprache" `https://www.dinmedia.de/de/technische-regel/din-spec-33429/387728031` | **verified**: DIN Media page, badge "AKTUELL", 60 pages, free PDF, DOI 10.31030/3594547, procedure PAS (a DIN SPEC, not a DIN standard) |
+| de, `plain` | DIN ISO 24495-1:2024-03 "Einfache Sprache - Teil 1" `https://www.dinmedia.de/de/norm/din-iso-24495-1/375008622` | **verified**: DIN Media page, "AKTUELL", German edition of ISO 24495-1:2023, DOI 10.31030/3508251, paid PDF (from 90.50 EUR). Covers Einfache Sprache, not Leichte Sprache |
+| de, `plain` | DIN 8581-1:2024-05 "Einfache Sprache - Anwendung fuer das Deutsche, Teil 1" `https://www.dinmedia.de/de/norm/din-8581-1/377238273` | **verified**: DIN Media page, "AKTUELL", DOI 10.31030/3523268, paid PDF (97.40 EUR). The page states that Leichte Sprache rules are not part of this standard, so it must not be linked as a Leichte Sprache source |
+| de, both (optional) | BITV 2.0 `https://www.gesetze-im-internet.de/bitv_2_0/` | **verified** (official portal, HTTP 200): section 4 and Anlage 2 Teil 2 (13 rules for Leichte Sprache on websites) mention Leichte Sprache. Footer read in Chrome: "Zuletzt geaendert durch Art. 1 V v. 24.10.2023 I Nr. 286" (state of the portal on 2026-11-19, not necessarily final). Scope: public bodies. Link only if the deployer is a public body; ask JD |
+| en and other, `plain` | ISO 24495-1:2023 `https://www.iso.org/standard/78907.html` | **verified** in Chrome (the plain fetch got 403): ISO page "Published (Edition 1, 2023)", 2023-06, stage 60.60, 14 pages, CHF 135, ISO/TC 37. Automated link checks (`SIM-STD-3`) must expect 403 from this host and treat it as unknown, not dead |
+| en and other, `easy` | Inclusion Europe "Information for all" `https://www.inclusion-europe.eu/easy-to-read-standards-guidelines/` | **verified**: publisher page, HTTP 200, about 18 language versions, origin 2010 per page. English PDF `.../wp-content/uploads/2017/06/EN_Information_for_all.pdf` read (cover, ISBN 2-87460-110-1; no year on the pages read) |
+| none | "DIN-Fachbericht" | JD's answer (2026-11-19) names DIN ISO 24495-1 and DIN 8581-1 and no Fachbericht; treated as meaning those two. No separate entry |
+
+Mode split above is the proposal; JD has answered only for `plain` (D9). Because the rule
+catalogue and DIN SPEC 33429 concern Leichte Sprache, the `easy` list may cite them as
+guidance but the panel never says the text conforms (`SIM-AI-6`).
 
 ### 5.10 UX behaviour (`UX`)
 
@@ -371,7 +375,7 @@ AI-generated drafts and not Leichte Sprache.
 | D6 | Read-aloud button via browser speech synthesis? | Defer | `SIM-TYP-8` |
 | D7 | Panel collapsed or expanded by default? | Expanded | `SIM-UX-6` |
 | D8 | Is the deploybase host allowed as documented example, and who operates it (data-processing terms)? | README example only, JD answers who processes the data | `SIM-API-1` docs |
-| D9 | Which document is the "DIN-Fachbericht" in the brief? **Answered 2026-11-19 (JD):** DIN ISO 24495-1 and DIN 8581-1 (plain language, B1, general public). Remaining: JD did not say which standard the `easy` mode links to (candidate: DIN SPEC 33429, plus the NLS page), and none of these was read from a primary source | Link both DIN items for `plain`; ask JD about `easy`; verify URLs before rendering | `SIM-STD-4` rows still needs-verification |
+| D9 | Which document is the "DIN-Fachbericht" in the brief? **Answered 2026-11-19 (JD):** DIN ISO 24495-1 and DIN 8581-1 (plain language, B1, general public). Both pages were read 2026-11-19 and are current; both cover Einfache Sprache only. Remaining: JD did not say which standard the `easy` mode links to | Proposal in `SIM-STD-4`: DIN SPEC 33429 + NLS page + Inclusion Europe; ask JD | `SIM-STD-4` `easy` row; BITV only if JD wants it. All listed URLs are now verified |
 | D10 | Does editing reset the review flag? | Yes (`SIM-EDT-3`), confirm with JD | `SIM-EDT-3` |
 | D11 | Catalogue E-rows (Z3, T2, Z5-Z7, heading convention, thresholds) | Unchanged, they affect the endpoint prompt not the plugin | none here |
 
