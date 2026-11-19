@@ -99,6 +99,37 @@ de/en/nl, sonst "Other languages").
   (europaeische, mehrsprachige Regeln). Das ist ein Kandidat, ich habe sie NICHT gelesen
   (needs-verification; URL stammt von 2013).
 
+## Checker (Klasse A, umgesetzt)
+`eval/ls-rules.ts` prueft WT1, W10, W11, Z9 und G5 auf einem Text. Strenges TypeScript
+(`tsconfig.eval.json`: strict, noUncheckedIndexedAccess, erasableSyntaxOnly), Node 24 fuehrt es ohne
+Build aus:
+
+    npm test
+    npm run lint:eval
+
+Einen Text pruefen (Datei oder stdin; `--lang` ist Pflicht):
+
+    node eval/ls-check.ts --lang de text.txt
+    node eval/ls-check.ts --lang de < text.txt
+
+Ausgabe: je anwendbarer Regel `RULE: ok` oder `RULE: N violation(s)` mit eingerueckten Funden, der Text selbst wird
+nie ausgegeben. Exit-Codes: 0 alles ok, 1 mindestens ein Fund, 64 Aufruffehler, 66 Datei nicht lesbar.
+
+`checkRule(id, text, { lang })` liefert `{ rule, applicable, pass, violations }`. Die Sprache ist
+Pflicht: WT1, W10 und W11 gelten nur fuer `de` (anderswo `applicable: false`, z. B. nutzt Katalanisch
+den Mittelpunkt in "col·legi"), Z9 und G5 fuer alle Sprachen (Prinzip, ausserhalb `de` ohne Quelle).
+Jeder Fehler der Checker ist per Mutationsprobe (17 Mutanten) von den Tests erkannt worden; fuer das CLI
+sind noch keine Mutationsproben gelaufen.
+
+Bekannte Grenzen (bewusst, nicht aus der Quelle gelockert):
+- **W10**: nur die sechs Woerter der Quelle, geringer Recall (Formen wie "wuerden" fehlen).
+  Satzanfang "Wuerde ..." (Hauptwort) wird als Konjunktiv gemeldet.
+- **W11**: nur die sieben Woerter der Quelle (nicht "keinen", "keinem" usw.).
+- **Z9**: streng. Ein erklaertes Sonderzeichen (z. B. "Das Zeichen fuer Paragraf ist: §") wird trotzdem gemeldet.
+- **G5**: erkennt Satzende nur vor Grossbuchstabe; Ordnungszahl ("3.") und "Dr."/"Prof." sind
+  ausgenommen, andere Abkuerzungen (z. B. "Nr. Mueller") nicht.
+- Pass-Quote ueber N Laeufe und der Live-Lauf gegen das Deployment sind noch nicht gebaut.
+
 ## Offene Produktentscheidungen (blockieren nur die E-Zeilen)
 1. Z3 vs. Sinntreue: exakte Betraege/Quoren in Antraegen beibehalten?
 2. T2: welche Gender-Form?
