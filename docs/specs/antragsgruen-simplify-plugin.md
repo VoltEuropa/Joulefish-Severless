@@ -3,7 +3,7 @@
 Status: DRAFT for review by JD and niStee. Not implemented. 2026-11-19: JD answered D1
 (reader widget) and D9 (standards, see section 11). Derived 2026-11-18 from JD's
 upgrade brief (verbatim brief is the "Traceability" source, section 12), the endpoint code in
-`functions/simplify.js` (this repo), the Antragsgruen code at `main` (local checkout) and the
+`functions/simplify.js` (this repo), the Antragsgruen code at `upstream/main` c3765244 (2026-11-16) and the
 draft PR <https://github.com/CatoTH/antragsgruen/pull/1364>: its review comments and the
 plugin source at the PR head (all 11 PHP files read in full, fetched 2026-11-18 via
 `git fetch refs/pull/1364/head`; the plugin is not in any local checkout).
@@ -55,9 +55,13 @@ Out of scope for this spec:
 | German labels today: `mode_plain` = "Stark vereinfachte Sprache", `mode_easy` = "Leichte Sprache". The brief assigns them the other way (`plain` = Einfache Sprache, `easy` = Stark vereinfachte Sprache) | `messages/de/joulefish_simplify.php`, brief |
 | Panel is injected by the layout hook `beforeMotionView`; route `joulefish_simplify/simplify/process` | `LayoutHooks.php`, `Module.php` |
 | Default endpoint is hard-coded to a third-party host; env `JOULEFISH_API_URL` overrides | PR README, review thread |
-| The endpoint reads `{text, model, mode}` only. It has **no `lang` parameter**: it detects de/en/nl itself (anything else: "Other languages") and locks the output to the detected language | `functions/simplify.js:9-12, 23, 110, 167` |
-| Mode `easy` in the endpoint prompt claims "Leichte Sprache ... DIN SPEC 33429:2025-03"; `styleApplied` can echo that text back | `functions/simplify.js:19-28, 186` |
-| Endpoint response: `{simplifiedText, language, styleApplied, modelUsed, modeUsed}`. No `max_tokens` on the OpenAI-compatible path | `functions/simplify.js:241-249`, review thread |
+| The endpoint reads `{text, model, mode}` only. It has **no `lang` parameter**: it detects de/en/nl itself (anything else: "Other languages") and locks the output to the detected language | `functions/simplify.js` on `serverless-prd` 2a1741f (`detectLanguage`, `buildSystemPrompt`, request destructuring) |
+| Mode `easy` in the endpoint prompt claims "Leichte Sprache ... DIN SPEC 33429:2025-03"; `styleApplied` can echo that text back | `functions/simplify.js` (`buildSystemPrompt`, `targetStandard`) |
+| Endpoint response: `{simplifiedText, language, styleApplied, modelUsed, modeUsed}`. No `max_tokens` on the OpenAI-compatible path | `functions/simplify.js` (response block), review thread |
+| Rate limiting in the endpoint: in-memory per client IP, sliding 1-minute window; the 10th request inside a minute bans that IP for 3600 s (429 with `Retry-After`). The IP is the first `X-Forwarded-For` value, so it is client-supplied unless a trusted proxy sets it. State is per process, so on a serverless deployment it is per instance. A plain `GET` returns a stub 200 and counts too | `functions/simplify.js` (`checkRateLimit`, `getClientIp`) |
+| The plugin calls from one server, so all readers and editors share one IP: nine calls a minute in total, then everyone is locked out for an hour | derived from the row above |
+| `ALLOWED_MODES` accepts `plain`, `easy`, `A2 / Simple`, `a2`, `B1 / Plain`, although the 400 message says only `plain` or `easy`; `ALLOWED_MODELS` is a fixed list and an optional `model` outside it gets 400; default model `gemma-4-26b-a4b-it` unless `LLM_MODEL_NAME_OVERRIDE` is set | `functions/simplify.js` |
+| `serverless-prd` already has a test harness (`npm test` = `node --test "tests/*.test.ts"`, `npm run lint:eval`) and class-A rule checkers (`eval/ls-rules.ts`, `eval/ls-check.ts`: WT1, W10, W11, Z9, G5) | `package.json`, `eval/` on `serverless-prd` |
 | Antragsgruen stores per-motion JSON in `IMotion::extraData` via `getExtraDataKey()` / `setExtraDataKey()` (whole-blob read-modify-write, no row lock) | `models/db/IMotion.php:828-847` |
 | Motion text permission is `Motion::canEditText()`; privilege constant `PRIVILEGE_MOTION_TEXT_EDIT`; initiator test `Motion::iAmInitiator()` | `models/db/Motion.php:545-562`, `models/settings/Privileges.php:31` |
 | Plugin controllers should use `app\controllers\Base::getMotionWithCheck()` | `controllers/Base.php:584` |
@@ -176,11 +180,11 @@ One extraData key, versioned, replacing the per-lang-per-mode keys (`SIM-STO-1`)
 | SIM-API-1 | Endpoint URL and key come only from admin configuration, following the `translation_claude` precedent: a gitignored `credentials.json` plus a committed `credentials.example.json`, read by a small `Credentials` value object with `load(?string $path)` (so tests can point it at a fixture), environment variables overriding the file, and `null` (plugin inactive) when the key or URL is missing. The PR's `config.json` is replaced by that file. **No built-in default URL.** If unset, the plugin renders nothing and sends nothing. The README documents that the motion text is sent to the configured host. | A |
 | SIM-API-2 | Request body gains `lang` (BCP 47 primary subtag, e.g. `de`) next to `text`, `mode`, `model`. `functions/simplify.js` and `server.ts` accept it; if absent, behaviour stays as today (backward compatible). | A (endpoint test, both with and without `lang`) |
 | SIM-API-3 | If `lang` is given, the endpoint uses it instead of its own detector and keeps "never translate: output language = `lang`". If the input text is clearly not in `lang`, the endpoint returns 422 `language_mismatch` rather than translating. (D3 may change this.) | A + C |
-| SIM-API-4 | Mode names are exactly `plain` and `easy`. The endpoint stops accepting the aliases `"A2 / Simple"` and `"a2"` on the new contract path (kept for old callers behind the absent-`lang` branch). | A |
+| SIM-API-4 | Mode names are exactly `plain` and `easy`. The endpoint stops accepting the aliases `"A2 / Simple"`, `"a2"` and `"B1 / Plain"` on the new contract path (kept for old callers behind the absent-`lang` branch) and its 400 message names exactly the accepted values. An optional `model` sent by the plugin must be one of the endpoint's allowed models; the plugin sends none unless configured. | A |
 | SIM-API-5 | Response gains `standardLabel`: a neutral label of the guidance used (for example `"Plain language (ISO 24495-1)"`). The plugin displays its own translated label and shows `styleApplied` only inside a "technical details" disclosure, never as a headline claim. | A |
 | SIM-API-6 | The endpoint sets `max_tokens` (config, default derived from input length) on the OpenAI-compatible path, and returns input and output character counts (`inputChars`, `outputChars`) so partial input can be seen. | A |
 | SIM-API-7 | The endpoint prompt for mode `easy` no longer states that it produces "Leichte Sprache ... per DIN SPEC 33429". It says it applies the NLS-derived rules of the catalogue as far as automatable. Prompt text is a separate change reviewed against the catalogue. | M |
-| SIM-API-8 | Timeout 60 s, one retry on 5xx only, no retry on 4xx. Error responses are mapped to translated user messages; the raw upstream body is never shown. | A |
+| SIM-API-8 | Timeout 60 s, one retry on 5xx only, no retry on 4xx. A 429 is never retried: the plugin reads `Retry-After`, opens a circuit breaker for that long (stored in the plugin's own cache, shared across requests) and shows editors a translated "try again in N minutes"; while the breaker is open no endpoint call is made. Error responses are mapped to translated user messages; the raw upstream body is never shown. | A |
 
 ### 5.5 Security (`SEC`)
 
@@ -191,7 +195,7 @@ One extraData key, versioned, replacing the per-lang-per-mode keys (`SIM-STO-1`)
 | SIM-SEC-3 | Write actions accept POST only. `get` is GET and has no side effects. | A |
 | SIM-SEC-4 | No `innerHTML` with unsanitised strings. Server-rendered HTML is escaped with `Html::encode` except the sanitised body (`SIM-SEC-5`). JS inserts status, error and `styleApplied` through `textContent`. | A (static guard on the JS + view) |
 | SIM-SEC-5 | Stored and rendered text passes `Sanitizer`: input is the markdown subset in `SIM-TYP-5`, output HTML allows only `p, ul, ol, li, strong, h3, h4, h5, br` with no attributes. Raw HTML, links, images, `javascript:` and event handlers are dropped. Sanitising runs at save and again at render. | A (positive fixtures + 15 hostile fixtures, incl. nested and malformed) |
-| SIM-SEC-6 | `generate` is rate-limited per user or IP and per motion (config, default 5 generations per motion per hour, 30 per IP per hour) because each call costs LLM money. Over-limit gives 429. | A |
+| SIM-SEC-6 | `generate` is rate-limited per user or IP and per motion (config, default 5 generations per motion per hour, 30 per IP per hour) because each call costs LLM money. Over-limit gives 429. The plugin's own global limit stays **below the endpoint's ban threshold** (at most 8 endpoint calls per minute from the whole installation, shared across all users; queue or refuse beyond that), because one ban locks out everyone for an hour (see section 2). | A |
 | SIM-SEC-7 | Who may trigger `generate`: editors (`SIM-EDT-1`). Visitor-triggered generation is off by default (config `allowVisitorGeneration`, D2). | A |
 | SIM-SEC-8 | The API key is never rendered, logged or returned to the browser. Logs contain motion id, language, mode, status, duration, char counts, never the motion text. The `translation_claude` logger (`runtime/logs/claude.log`) is the pattern to follow (own log file, status and timing per call), but its entries carry request and response content; this plugin's must not. | A + M |
 | SIM-SEC-9 | Endpoint URL must be `https` (or `http` to `localhost`, config flag for dev only). The client refuses redirects to another host. | A |
@@ -345,8 +349,8 @@ project policy.
 | Acceptance (stubbed endpoint) | EDT permission matrix, SEC-1, STO-2/3, scenarios 1-10 | Remove the server-side permission check but keep the hidden button, expect `EDT-2` red |
 | Accessibility (axe or pa11y on a seeded motion page) | A11Y-1..5, 7, 11, 12 | Skip a heading level, expect red |
 | Manual checklist with screen reader and keyboard | A11Y-4, 6, 8-10, TYP-7 | Record tool and version in the PR |
-| Endpoint tests in this repo | API-2..6 | Send `lang` with mismatching text, expect 422 |
-| LLM output rubric (separate effort) | catalogue classes A/B/C | Out of scope here |
+| Endpoint tests in this repo (`npm test`, `node --test`, files `tests/*.test.ts`, handler called with a fake `Request` and a stubbed LLM `fetch`) | API-2..6, API-8 (429 shape) | Send `lang` with mismatching text, expect 422 |
+| LLM output rubric (separate effort) | catalogue classes A/B/C; class A is already implemented in `eval/ls-rules.ts` and can be run over a sample of endpoint outputs | Out of scope here |
 
 ## 8a. Precedents in neighbouring plugins (verified 2026-11-19 against `upstream/main` c3765244 of 2026-11-16, version 4.17.1)
 
