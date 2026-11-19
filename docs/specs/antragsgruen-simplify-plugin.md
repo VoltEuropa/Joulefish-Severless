@@ -268,7 +268,7 @@ final until checked**. The mapping is data, not code.
 | en and other, `easy` | Inclusion Europe "Information for all" `https://www.inclusion-europe.eu/easy-to-read-standards-guidelines/` | **verified**: publisher page, HTTP 200, about 18 language versions, origin 2010 per page. English PDF `.../wp-content/uploads/2017/06/EN_Information_for_all.pdf` read (cover, ISBN 2-87460-110-1; no year on the pages read) |
 | none | "DIN-Fachbericht" | JD's answer (2026-11-19) names DIN ISO 24495-1 and DIN 8581-1 and no Fachbericht; treated as meaning those two. No separate entry |
 
-Mode split above is the proposal; JD has answered only for `plain` (D9). Because the rule
+Mode split above is the proposal. JD answered for `plain` (D9) and, on 2026-11-19 via Signal, "Indeed Network Leichte Sprache" for `easy`: read as confirming the NLS page as the `easy` link. He did not mention DIN SPEC 33429 or Inclusion Europe, so those two stay proposals and are not rendered until he confirms. Because the rule
 catalogue and DIN SPEC 33429 concern Leichte Sprache, the `easy` list may cite them as
 guidance but the panel never says the text conforms (`SIM-AI-6`).
 
@@ -375,7 +375,7 @@ AI-generated drafts and not Leichte Sprache.
 | D6 | Read-aloud button via browser speech synthesis? | Defer | `SIM-TYP-8` |
 | D7 | Panel collapsed or expanded by default? | Expanded | `SIM-UX-6` |
 | D8 | Is the deploybase host allowed as documented example, and who operates it (data-processing terms)? | README example only, JD answers who processes the data | `SIM-API-1` docs |
-| D9 | Which document is the "DIN-Fachbericht" in the brief? **Answered 2026-11-19 (JD):** DIN ISO 24495-1 and DIN 8581-1 (plain language, B1, general public). Both pages were read 2026-11-19 and are current; both cover Einfache Sprache only. Remaining: JD did not say which standard the `easy` mode links to | Proposal in `SIM-STD-4`: DIN SPEC 33429 + NLS page + Inclusion Europe; ask JD | `SIM-STD-4` `easy` row; BITV only if JD wants it. All listed URLs are now verified |
+| D9 | Which document is the "DIN-Fachbericht" in the brief? **Answered 2026-11-19 (JD):** DIN ISO 24495-1 and DIN 8581-1 (plain language, B1, general public). Both pages were read 2026-11-19 and are current; both cover Einfache Sprache only. `easy` mode: JD answered 2026-11-19 (Signal): "Indeed Network Leichte Sprache", read as the NLS page. Remaining: DIN SPEC 33429 and Inclusion Europe not confirmed | `easy` renders the NLS link only; DIN SPEC 33429 and Inclusion Europe stay optional until JD says yes | `SIM-STD-4` rows for DIN SPEC 33429, Inclusion Europe and BITV (only if JD wants them). All listed URLs are verified |
 | D10 | Does editing reset the review flag? | Yes (`SIM-EDT-3`), confirm with JD | `SIM-EDT-3` |
 | D11 | Catalogue E-rows (Z3, T2, Z5-Z7, heading convention, thresholds) | Unchanged, they affect the endpoint prompt not the plugin | none here |
 
